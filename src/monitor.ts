@@ -70,6 +70,11 @@ import {
   processTemplateCardsIfNeeded,
 } from "./template-card-manager.js";
 import { maskTemplateCardBlocks } from "./template-card-parser.js";
+import {
+  deliverResponseUrlFinal,
+  normalizeResponseUrlText,
+  sendAgentPrivateFallback,
+} from "./response-url-delivery.js";
 import type { ResolvedWeComAccount, WeComConfig } from "./utils.js";
 import { PLUGIN_VERSION } from "./version.js";
 
@@ -370,6 +375,15 @@ async function sendThinkingReply(params: {
  */
 async function sendMediaBatch(ctx: DeliverContext, mediaUrls: string[]): Promise<void> {
   const { wsClient, frame, state, account, runtime } = ctx;
+  if (account.config.responseUrlDelivery) {
+    state.responseUrlMediaUrls = [
+      ...new Set([...(state.responseUrlMediaUrls ?? []), ...mediaUrls]),
+    ];
+    runtime.log?.(
+      `[wecom][response-url] queued ${state.responseUrlMediaUrls.length} media item(s) for final stream`,
+    );
+    return;
+  }
   const body = frame.body as MessageBody;
   const chatId = body.chatid || body.from.userid;
   const mediaLocalRoots = await getExtendedMediaLocalRoots(account.config);
@@ -401,6 +415,57 @@ async function sendMediaBatch(ctx: DeliverContext, mediaUrls: string[]): Promise
         ? `${state.mediaErrorSummary}\n\n${summary}`
         : summary;
     }
+  }
+}
+
+async function finishResponseUrlStream(ctx: DeliverContext): Promise<boolean> {
+  const { wsClient, frame, state, account, runtime } = ctx;
+  if (!account.config.responseUrlDelivery) return false;
+
+  const body = frame.body as MessageBody;
+  const streamId = state.streamId || generateReqId("stream");
+  const text = normalizeResponseUrlText(state.accumulatedText);
+  const mediaUrls = state.responseUrlMediaUrls ?? [];
+  try {
+    const result = await deliverResponseUrlFinal({
+      responseUrl: body.response_url,
+      streamId,
+      text,
+      mediaUrls,
+      mediaLocalRoots: await getExtendedMediaLocalRoots(account.config),
+      maxBytes: account.config.media?.maxBytes,
+      proxyUrl: account.config.network?.egressProxyUrl,
+      log: (...args: any[]) => runtime.log?.(...args),
+    });
+    runtime.log?.(
+      `[wecom][response-url] final stream delivered streamId=${streamId} images=${result.images}`,
+    );
+    return true;
+  } catch (err) {
+    runtime.error?.(`[wecom][response-url] final delivery failed: ${String(err)}`);
+    try {
+      const sent = await sendAgentPrivateFallback({
+        account,
+        userId: body.from?.userid,
+        text,
+        mediaUrls,
+      });
+      if (sent) {
+        await sendWeComReply({
+          wsClient,
+          frame,
+          text: "群内回复失败，结果已由 AGI-达私信发送。",
+          runtime,
+          finish: true,
+          streamId,
+        });
+        runtime.log?.(`[wecom][response-url] AGI agent fallback sent to ${body.from?.userid}`);
+        return true;
+      }
+    } catch (fallbackErr) {
+      runtime.error?.(`[wecom][response-url] AGI agent fallback failed: ${String(fallbackErr)}`);
+    }
+    return false;
   }
 }
 
@@ -585,7 +650,9 @@ async function routeAndDispatchMessage(params: {
 
           // 累积文本
           if (payload.text) {
-            state.accumulatedText += `${payload.text || ""}`;
+            state.accumulatedText += account.config.responseUrlDelivery
+              ? normalizeResponseUrlText(`${payload.text || ""}`)
+              : `${payload.text || ""}`;
           }
 
           // 发送媒体（统一走主动发送）
@@ -647,6 +714,11 @@ async function routeAndDispatchMessage(params: {
       },
     });
 
+    if (await finishResponseUrlStream(ctx)) {
+      safeCleanup();
+      return;
+    }
+
     // 模板卡片检测与发送（在关闭 thinking 流之前独立处理）
     const cardResult = await processTemplateCardsIfNeeded({
       wsClient,
@@ -667,6 +739,10 @@ async function routeAndDispatchMessage(params: {
     runtime.error?.(`[wecom][plugin] Failed to process message: ${String(err)}`);
     // 即使 dispatch 抛异常，也需要处理卡片和关闭 thinking 流
     try {
+      if (await finishResponseUrlStream(ctx)) {
+        safeCleanup();
+        return;
+      }
       const cardResult = await processTemplateCardsIfNeeded({
         wsClient,
         frame,

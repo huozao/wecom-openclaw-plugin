@@ -20,6 +20,14 @@ export interface WeComGroupConfig {
   allowFrom?: Array<string | number>;
 }
 
+/** Outbound-only self-built app credentials loaded from environment variables. */
+export interface WeComAgentFallbackConfig {
+  enabled?: boolean;
+  corpIdEnv?: string;
+  corpSecretEnv?: string;
+  agentId?: number | string;
+}
+
 /**
  * 企业微信配置类型
  */
@@ -39,6 +47,10 @@ export interface WeComConfig {
   groups?: Record<string, WeComGroupConfig>;
   /** 是否发送"思考中"消息，默认为 true */
   sendThinkingMessage?: boolean;
+  /** 使用回调 response_url 发送同一个 stream 的最终文字和图片。 */
+  responseUrlDelivery?: boolean;
+  /** response_url 不可用时，以自建应用私信发送者；凭证只从环境变量读取。 */
+  agentFallback?: WeComAgentFallbackConfig;
   /** 额外允许访问的本地媒体路径白名单（支持 ~ 表示 home 目录），如 ["~/Downloads", "~/Documents"] */
   mediaLocalRoots?: string[];
   /** Agent 模式配置（自建应用） */

@@ -185,6 +185,35 @@ export function resolveWeComAccountMulti(params: {
       network: merged.network,
     };
   }
+  if (!agent && merged.agentFallback?.enabled) {
+    const corpId = process.env[merged.agentFallback.corpIdEnv || "WECOM_AGENT_CORP_ID"]?.trim();
+    const corpSecret = process.env[merged.agentFallback.corpSecretEnv || "WECOM_AGENT_CORP_SECRET"]?.trim();
+    const configuredAgentId = merged.agentFallback.agentId ?? process.env.WECOM_AGENT_ID;
+    const agentId = typeof configuredAgentId === "string"
+      ? Number(configuredAgentId) || undefined
+      : configuredAgentId;
+    if (corpId && corpSecret && agentId) {
+      const outboundConfig: WecomAgentConfig = {
+        corpId,
+        corpSecret,
+        agentId,
+        token: "",
+        encodingAESKey: "",
+      };
+      agent = {
+        accountId,
+        enabled: baseEnabled && accountEnabled,
+        configured: true,
+        corpId,
+        corpSecret,
+        agentId,
+        token: "",
+        encodingAESKey: "",
+        config: outboundConfig,
+        network: merged.network,
+      };
+    }
+  }
 
   return {
     accountId,

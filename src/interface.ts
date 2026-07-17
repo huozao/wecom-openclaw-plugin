@@ -32,6 +32,8 @@ export type WeComMonitorOptions = {
  */
 export interface MessageState {
   accumulatedText: string;
+  /** response_url 最终帧中待内嵌的媒体 URL，不在 deliver 阶段单独发送。 */
+  responseUrlMediaUrls?: string[];
   /** 流式回复的 streamId，用于保持同一个流式回复使用相同的 streamId */
   streamId?: string;
   // /** 是否有用户可见的文本内容（不包括 <think>...</think> 标签） */
