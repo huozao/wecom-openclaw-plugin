@@ -1,6 +1,6 @@
 {
   "name": "@wecom/wecom-openclaw-plugin",
-  "version": "20206.7.201",
+  "version": "2026.7.2-webdock.1",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
